@@ -50,7 +50,8 @@ tests/test-hdr.sh
 
 `--secs` counts from the moment moonlight starts the video stream, not from container
 launch. Each row ends with `stream_s`, the seconds of video, and `ended`: `timer` when
-`--secs` stopped the stream, `server` when the server dropped it first. Result files
+`--secs` stopped the stream, `server` when the server dropped it first, then `gpu_pci`,
+the PCI address of the GPU whose `gpu_busy` was sampled (the one behind Wolf's render node). Result files
 begun before these columns existed keep their old header.
 
 ### Watchdog and verdict
