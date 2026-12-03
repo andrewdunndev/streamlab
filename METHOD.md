@@ -37,7 +37,12 @@ moonlight-qt prints at teardown: incoming, decoded and rendered frame rates,
 host processing latency, network and jitter drops, round-trip time, and
 average decode, queue and render time. The row also records which decoder and
 renderer the client chose, and the server's average GPU load, sampled once a
-second. A field the client did not print stays empty. `failed=` lists the decoders
+second. The GPU sampled is the one behind Wolf's render node (`WOLF_RENDER_NODE`
+from the `wolf` container, resolved to its PCI address, written to the row's
+`gpu_pci`), never the first card in sysfs. If the node does not resolve to a
+GPU with `gpu_busy_percent` (NVIDIA hosts sample through `nvidia-smi` and leave
+`gpu_pci` empty), `gpu_busy` and `gpu_pci` stay empty and the driver prints a
+note. A field the client did not print stays empty. `failed=` lists the decoders
 that did not initialize before the one in `impl=` was chosen: on an NVIDIA client
 `failed=VAAPI,VDPAU` is expected, and `impl=vulkan` or `impl=hevc_cuvid` is hardware
 decode.

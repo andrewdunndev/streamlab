@@ -50,6 +50,7 @@ test:
   script:
     - shellcheck -S warning bin/streamlab tests/*.sh scripts/*.sh client/hdr-dump/build.sh
     - bash tests/test-parse.sh
+    - bash tests/test-gpu.sh
     - bash tests/test-game.sh
     - bash tests/test-run.sh
 

@@ -200,14 +200,36 @@ printf '{"device":"/dev/dri/%s","hwcursor":false,"pbuffers":true,"outputs":[]}\n
 EOF
 }
 
+# Runs on the server (sh). gpu_pci NODE prints the PCI address of the GPU
+# behind a render node, empty if NODE does not resolve to a drm render node.
+# Never guesses another card. SYS is overridable for tests.
 # shellcheck disable=SC2016
-SAMPLER='if command -v nvidia-smi >/dev/null 2>&1; then
+GPU_DEV_SH='SYS=${SYS:-/sys}
+gpu_pci() {
+  r=$(readlink -f "$1" 2>/dev/null) || return 0
+  [ -e "$SYS/class/drm/${r##*/}/device" ] || return 0
+  d=$(readlink -f "$SYS/class/drm/${r##*/}/device") && printf "%s" "${d##*/}"
+}
+wolf_node() {
+  sudo -n podman inspect wolf --format "{{range .Config.Env}}{{println .}}{{end}}" 2>/dev/null \
+    | sed -n "s/^WOLF_RENDER_NODE=//p"
+}'
+
+# shellcheck disable=SC2016
+SAMPLER=$GPU_DEV_SH'
+if command -v nvidia-smi >/dev/null 2>&1; then
   exec nvidia-smi --query-gpu=utilization.encoder,utilization.gpu --format=csv,noheader,nounits -lms 1000
 fi
+n=$(wolf_node)
+pci=$(gpu_pci "${n:-/dev/wolf-gpu/render}")
+f=$SYS/bus/pci/devices/$pci/gpu_busy_percent
+if [ -z "$pci" ] || [ ! -r "$f" ]; then
+  echo "# note=no readable gpu_busy_percent for Wolf render node ${n:-/dev/wolf-gpu/render} (pci=${pci:-unresolved})"
+  exit 0
+fi
+echo "# pci=$pci"
 while :; do
-  for f in /sys/class/drm/card*/device/gpu_busy_percent; do
-    [ -r "$f" ] && { cat "$f"; break; }
-  done
+  cat "$f"
   sleep 1
 done'
 
@@ -322,11 +344,11 @@ cmd_run() {
   fi
 
   if [ ! -s "$out" ]; then
-    printf 'ts\thost\tvariant\tworkload\trun\tcodec_req\tbitrate_kbps\t%s\tgpu_busy\thot_thread_pct\treverted\tstream_s\tended\n' \
+    printf 'ts\thost\tvariant\tworkload\trun\tcodec_req\tbitrate_kbps\t%s\tgpu_busy\thot_thread_pct\treverted\tstream_s\tended\tgpu_pci\n' \
       "$PARSE_COLS" >"$out"
   fi
 
-  local n k id ts log side row gpu samplerpid vfps vdec vcodec vlog='' vreason=''
+  local n k id ts log side row gpu gpupci gpunote samplerpid vfps vdec vcodec vlog='' vreason=''
   for n in $(seq 1 "$runs"); do
     guard "$server" "$client"
     # Each stream is stopped by signal, which leaves the app running on the
@@ -356,9 +378,12 @@ cmd_run() {
       row=$(parse "$log" | tail -n 1) || echo "streamlab: run $id produced no stats block" >&2
       row=${row:-$(printf '\t\t\t\t\t\t\t\t\t\t\t\t')}
       gpu=$(mean_first_field "$side")
-      printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t\t\t%s\t%s\n' \
+      gpupci=$(sed -n 's/^# pci=//p' "$side" | head -1)
+      gpunote=$(sed -n 's/^# note=//p' "$side" | head -1)
+      [ -z "$gpunote" ] || echo "streamlab: run $id gpu_busy empty: $gpunote" >&2
+      printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t\t\t%s\t%s\t%s\n' \
         "$ts" "${label:-$server}" "$variant" "$app" "$id" "$codec" "$bitrate" "$row" "$gpu" \
-        "$STREAM_S" "$STREAM_END" >>"$out"
+        "$STREAM_S" "$STREAM_END" "$gpupci" >>"$out"
       echo "streamlab: run $id recorded in $out"
       vfps=$(printf '%s' "$row" | cut -f3)
       vdec=$(printf '%s' "$row" | cut -f13)
@@ -576,7 +601,9 @@ gpu() {
   if command -v nvidia-smi >/dev/null; then
     nvidia-smi --query-gpu=utilization.gpu --format=csv,noheader,nounits | head -1
   else
-    for f in /sys/class/drm/card*/device/gpu_busy_percent; do printf '%s ' "$(cat "$f")"; done
+    n=$(wolf_node)
+    pci=$(gpu_pci "${n:-/dev/wolf-gpu/render}")
+    cat "$SYS/bus/pci/devices/$pci/gpu_busy_percent" 2>/dev/null || echo "gpu: no gpu_busy_percent for Wolf render node (pci=${pci:-unresolved})" >&2
   fi
 }
 wins() { # focusable windows as appid:comm
@@ -755,7 +782,7 @@ game_remote() { # host verb args...
   local h=$1 verb=$2 a args=''
   shift 2
   for a in "$@"; do args+=" $(shq "$a")"; done
-  { printf 'sock=%s\npdata=%s\n' "$WOLF_SOCK" "$WOLF_PROFILE_DATA"; printf '%s\n' "$GAME_REMOTE"; } \
+  { printf 'sock=%s\npdata=%s\n' "$WOLF_SOCK" "$WOLF_PROFILE_DATA"; printf '%s\n%s\n' "$GPU_DEV_SH" "$GAME_REMOTE"; } \
     | remote "$h" "sh -s -- $verb$args"
 }
 
