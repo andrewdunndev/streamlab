@@ -39,7 +39,8 @@
 #define HTTPS_PORT_DEFAULT 47984
 
 static volatile int terminated;
-static FILE *dump, *tap;
+static FILE *dump, *tap, *framelog;
+static struct timespec t_start;
 /* SEI NALs the depacketizer dropped for the frame being assembled. */
 static char sei_buf[16384];
 static int sei_len;
@@ -305,6 +306,12 @@ static int dr_submit(PDECODE_UNIT du)
             fwrite(e->data, 1, (size_t)e->length, tap);
         bytes += (unsigned long)e->length;
     }
+    if (framelog) {
+        struct timespec now;
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        fprintf(framelog, "%d\t%d\t%d\t%lld\n", du->frameNumber, du->frameType, du->fullLength,
+                (long long)(now.tv_sec - t_start.tv_sec) * 1000000LL + (now.tv_nsec - t_start.tv_nsec) / 1000);
+    }
     frames++;
     return DR_OK;
 }
@@ -327,7 +334,7 @@ static void ar_play(char *d, int n)
 static void usage(void)
 {
     fputs("usage: hdr-dump HOST APP --out FILE [--secs N] [--res WxH] [--fps N] [--bitrate KBPS]\n"
-          "                [--hdr] [--conf FILE] [--tap FILE]\n"
+          "                [--hdr] [--conf FILE] [--tap FILE] [--frames FILE]\n"
           "       hdr-dump --version\n",
           stderr);
     exit(2);
@@ -335,7 +342,7 @@ static void usage(void)
 
 int main(int argc, char **argv)
 {
-    const char *host = NULL, *app = NULL, *out = NULL, *conf = NULL, *tapfile = NULL;
+    const char *host = NULL, *app = NULL, *out = NULL, *conf = NULL, *tapfile = NULL, *framesfile = NULL;
     int secs = 15, w = 1920, h = 1080, fps = 60, bitrate = 20000;
 
     if (argc == 2 && strcmp(argv[1], "--version") == 0) {
@@ -356,6 +363,8 @@ int main(int argc, char **argv)
             bitrate = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--tap") && i + 1 < argc)
             tapfile = argv[++i];
+        else if (!strcmp(argv[i], "--frames") && i + 1 < argc)
+            framesfile = argv[++i];
         else if (!strcmp(argv[i], "--conf") && i + 1 < argc)
             conf = argv[++i];
         else if (!strcmp(argv[i], "--hdr"))
@@ -514,6 +523,13 @@ int main(int argc, char **argv)
     ar.cleanup = dr_noop;
     ar.decodeAndPlaySample = ar_play;
 
+    if (framesfile) {
+        framelog = fopen(framesfile, "w");
+        if (!framelog)
+            die("cannot open %s", framesfile);
+        fputs("frame\ttype\tbytes\tt_us\n", framelog);
+        clock_gettime(CLOCK_MONOTONIC, &t_start);
+    }
     int rc = LiStartConnection(&si, &sc, &cl, &dr, &ar, NULL, 0, NULL, 0);
     if (rc != 0) {
         fprintf(stderr, "START_FAILED code=%d\n", rc);
@@ -529,6 +545,8 @@ int main(int argc, char **argv)
     fclose(dump);
     if (tap)
         fclose(tap);
+    if (framelog)
+        fclose(framelog);
     fprintf(stderr, "SUMMARY frames=%lu bytes=%lu\n", frames, bytes);
     return frames > 0 ? 0 : 3;
 }
