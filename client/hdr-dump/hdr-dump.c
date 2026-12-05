@@ -299,6 +299,8 @@ static int dr_submit(PDECODE_UNIT du)
     }
     if (frames == 0)
         fprintf(stderr, "FRAME0 hdr_active=%d colorspace=%d\n", du->hdrActive ? 1 : 0, du->colorspace);
+    struct timespec w0, w1;
+    clock_gettime(CLOCK_MONOTONIC, &w0);
     for (PLENTRY e = du->bufferList; e; e = e->next) {
         if (fwrite(e->data, 1, (size_t)e->length, dump) != (size_t)e->length)
             die("short write to the dump file");
@@ -306,11 +308,17 @@ static int dr_submit(PDECODE_UNIT du)
             fwrite(e->data, 1, (size_t)e->length, tap);
         bytes += (unsigned long)e->length;
     }
+    clock_gettime(CLOCK_MONOTONIC, &w1);
     if (framelog) {
-        struct timespec now;
-        clock_gettime(CLOCK_MONOTONIC, &now);
-        fprintf(framelog, "%d\t%d\t%d\t%lld\n", du->frameNumber, du->frameType, du->fullLength,
-                (long long)(now.tv_sec - t_start.tv_sec) * 1000000LL + (now.tv_nsec - t_start.tv_nsec) / 1000);
+        struct timespec wall;
+        clock_gettime(CLOCK_REALTIME, &wall);
+        /* rtp: the host's 90 kHz frame timestamp; rx_us: common-c's first-packet receive time (us); wr_us: time
+         * spent writing this frame to the dump file on the receive thread; wall_ms: CLOCK_REALTIME at submit. */
+        fprintf(framelog, "%d\t%d\t%d\t%lld\t%u\t%llu\t%lld\t%lld\n", du->frameNumber, du->frameType, du->fullLength,
+                (long long)(w1.tv_sec - t_start.tv_sec) * 1000000LL + (w1.tv_nsec - t_start.tv_nsec) / 1000,
+                du->rtpTimestamp, (unsigned long long)du->receiveTimeUs,
+                (long long)(w1.tv_sec - w0.tv_sec) * 1000000LL + (w1.tv_nsec - w0.tv_nsec) / 1000,
+                (long long)wall.tv_sec * 1000LL + wall.tv_nsec / 1000000);
     }
     frames++;
     return DR_OK;
@@ -527,7 +535,7 @@ int main(int argc, char **argv)
         framelog = fopen(framesfile, "w");
         if (!framelog)
             die("cannot open %s", framesfile);
-        fputs("frame\ttype\tbytes\tt_us\n", framelog);
+        fputs("frame\ttype\tbytes\tt_us\trtp\trx_us\twr_us\twall_ms\n", framelog);
         clock_gettime(CLOCK_MONOTONIC, &t_start);
     }
     int rc = LiStartConnection(&si, &sc, &cl, &dr, &ar, NULL, 0, NULL, 0);
