@@ -1,6 +1,6 @@
 # Build and runtime stages share one pinned Fedora so the libraries the
 # binary linked against are the ones it runs with.
-ARG FEDORA=quay.io/fedora/fedora:45@sha256:074216df519cc535eb1e659be3c9a3f9286f5d178c87bc28f2e366de364261aa
+ARG FEDORA=registry.fedoraproject.org/fedora:45@sha256:074216df519cc535eb1e659be3c9a3f9286f5d178c87bc28f2e366de364261aa
 
 FROM ${FEDORA} AS src
 RUN dnf install -y \
@@ -55,7 +55,7 @@ LABEL org.opencontainers.image.title="streamlab-client" \
       org.opencontainers.image.licenses="GPL-3.0-only" \
       org.opencontainers.image.vendor="dunn.dev" \
       org.opencontainers.image.version="${VERSION}" \
-      org.opencontainers.image.base.name="quay.io/fedora/fedora:45"
+      org.opencontainers.image.base.name="registry.fedoraproject.org/fedora:45"
 
 ENV SDL_AUDIODRIVER=dummy
 ENTRYPOINT ["moonlight"]
