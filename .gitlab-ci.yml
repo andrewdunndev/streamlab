@@ -2,7 +2,7 @@ stages:
   - build
 
 include:
-  - component: gitlab.com/dunn.dev/pipeline/container-image@5
+  - component: gitlab.com/dunn.dev/pipeline/container-image@6
     inputs:
       containerfile: client/Containerfile
       image_tag: client
