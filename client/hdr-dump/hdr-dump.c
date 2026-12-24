@@ -39,7 +39,8 @@
 #define HTTPS_PORT_DEFAULT 47984
 
 static volatile int terminated;
-static FILE *dump, *tap;
+static FILE *dump, *tap, *framelog;
+static struct timespec t_start;
 /* SEI NALs the depacketizer dropped for the frame being assembled. */
 static char sei_buf[16384];
 static int sei_len;
@@ -298,12 +299,26 @@ static int dr_submit(PDECODE_UNIT du)
     }
     if (frames == 0)
         fprintf(stderr, "FRAME0 hdr_active=%d colorspace=%d\n", du->hdrActive ? 1 : 0, du->colorspace);
+    struct timespec w0, w1;
+    clock_gettime(CLOCK_MONOTONIC, &w0);
     for (PLENTRY e = du->bufferList; e; e = e->next) {
         if (fwrite(e->data, 1, (size_t)e->length, dump) != (size_t)e->length)
             die("short write to the dump file");
         if (tap)
             fwrite(e->data, 1, (size_t)e->length, tap);
         bytes += (unsigned long)e->length;
+    }
+    clock_gettime(CLOCK_MONOTONIC, &w1);
+    if (framelog) {
+        struct timespec wall;
+        clock_gettime(CLOCK_REALTIME, &wall);
+        /* rtp: the host's 90 kHz frame timestamp; rx_us: common-c's first-packet receive time (us); wr_us: time
+         * spent writing this frame to the dump file on the receive thread; wall_ms: CLOCK_REALTIME at submit. */
+        fprintf(framelog, "%d\t%d\t%d\t%lld\t%u\t%llu\t%lld\t%lld\n", du->frameNumber, du->frameType, du->fullLength,
+                (long long)(w1.tv_sec - t_start.tv_sec) * 1000000LL + (w1.tv_nsec - t_start.tv_nsec) / 1000,
+                du->rtpTimestamp, (unsigned long long)du->receiveTimeUs,
+                (long long)(w1.tv_sec - w0.tv_sec) * 1000000LL + (w1.tv_nsec - w0.tv_nsec) / 1000,
+                (long long)wall.tv_sec * 1000LL + wall.tv_nsec / 1000000);
     }
     frames++;
     return DR_OK;
@@ -327,7 +342,7 @@ static void ar_play(char *d, int n)
 static void usage(void)
 {
     fputs("usage: hdr-dump HOST APP --out FILE [--secs N] [--res WxH] [--fps N] [--bitrate KBPS]\n"
-          "                [--hdr] [--conf FILE] [--tap FILE]\n"
+          "                [--hdr] [--conf FILE] [--tap FILE] [--frames FILE]\n"
           "       hdr-dump --version\n",
           stderr);
     exit(2);
@@ -335,7 +350,7 @@ static void usage(void)
 
 int main(int argc, char **argv)
 {
-    const char *host = NULL, *app = NULL, *out = NULL, *conf = NULL, *tapfile = NULL;
+    const char *host = NULL, *app = NULL, *out = NULL, *conf = NULL, *tapfile = NULL, *framesfile = NULL;
     int secs = 15, w = 1920, h = 1080, fps = 60, bitrate = 20000;
 
     if (argc == 2 && strcmp(argv[1], "--version") == 0) {
@@ -356,6 +371,8 @@ int main(int argc, char **argv)
             bitrate = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--tap") && i + 1 < argc)
             tapfile = argv[++i];
+        else if (!strcmp(argv[i], "--frames") && i + 1 < argc)
+            framesfile = argv[++i];
         else if (!strcmp(argv[i], "--conf") && i + 1 < argc)
             conf = argv[++i];
         else if (!strcmp(argv[i], "--hdr"))
@@ -514,6 +531,13 @@ int main(int argc, char **argv)
     ar.cleanup = dr_noop;
     ar.decodeAndPlaySample = ar_play;
 
+    if (framesfile) {
+        framelog = fopen(framesfile, "w");
+        if (!framelog)
+            die("cannot open %s", framesfile);
+        fputs("frame\ttype\tbytes\tt_us\trtp\trx_us\twr_us\twall_ms\n", framelog);
+        clock_gettime(CLOCK_MONOTONIC, &t_start);
+    }
     int rc = LiStartConnection(&si, &sc, &cl, &dr, &ar, NULL, 0, NULL, 0);
     if (rc != 0) {
         fprintf(stderr, "START_FAILED code=%d\n", rc);
@@ -529,6 +553,8 @@ int main(int argc, char **argv)
     fclose(dump);
     if (tap)
         fclose(tap);
+    if (framelog)
+        fclose(framelog);
     fprintf(stderr, "SUMMARY frames=%lu bytes=%lu\n", frames, bytes);
     return frames > 0 ? 0 : 3;
 }
