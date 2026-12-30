@@ -1,6 +1,6 @@
 # Build and runtime stages share one pinned Fedora so the libraries the
 # binary linked against are the ones it runs with.
-ARG FEDORA=registry.fedoraproject.org/fedora:45@sha256:6c31b01881a9df4df772618565cce0d229b7093a120b4d16d6ad809d29a13553
+ARG FEDORA=registry.fedoraproject.org/fedora:45@sha256:057c0e26676a9ce3e3ecea57357758139647878d2b4f76152988bd4d06362feb
 
 FROM ${FEDORA} AS src
 RUN dnf install -y \
